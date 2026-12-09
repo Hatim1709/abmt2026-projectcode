@@ -4,6 +4,8 @@ package org.eqasim.switzerland.ch_cmdp;
 import org.eqasim.core.simulation.EqasimConfigurator;
 import org.eqasim.switzerland.ch_cmdp.config.SwissPTZonesConfigGroup;
 import org.eqasim.switzerland.ch_cmdp.mode_choice.SwissModeChoiceModule;
+import org.eqasim.switzerland.ch_cmdp.shuttle.ShuttleConfigGroup;
+import org.eqasim.switzerland.ch_cmdp.shuttle.ShuttleModule;
 import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.Scenario;
 import org.matsim.api.core.v01.TransportMode;
@@ -26,6 +28,10 @@ public class SwitzerlandConfigurator extends EqasimConfigurator {
 
 		registerConfigGroup(new SwissPTZonesConfigGroup(), true);
 		registerModule(new SwissModeChoiceModule(cmd));
+
+		// Entre-deux-Lacs shuttle (ABMT 2026, group 1): active only if the config has the "shuttle" group
+		registerConfigGroup(new ShuttleConfigGroup(), true);
+		registerModule(new ShuttleModule(), ShuttleConfigGroup.GROUP_NAME);
 	}
 
 	@Override

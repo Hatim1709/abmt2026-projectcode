@@ -9,6 +9,8 @@ import org.eqasim.switzerland.ch_cmdp.utils.link_stats.DetailedLinkStatisticsMod
 import org.eqasim.switzerland.ch_cmdp.transit_dwell.SampledTransitDwellConfigGroup;
 import org.eqasim.switzerland.ch_cmdp.transit_dwell.SampledTransitDwellQSimModule;
 import org.matsim.api.core.v01.Scenario;
+import org.matsim.contrib.drt.run.MultiModeDrtConfigGroup;
+import org.matsim.contrib.dvrp.run.DvrpQSimComponents;
 import org.matsim.core.config.CommandLine;
 import org.matsim.core.config.CommandLine.ConfigurationException;
 import org.matsim.core.config.Config;
@@ -66,6 +68,12 @@ public class RunSimulation {
 		controller.configureQSimComponents(components -> {
 			new SBBTransitEngineQSimModule().configure(components);
 
+			// DRT (ABMT 2026 group 1, shuttle): this call replaces the QSim components that
+			// configurator.configureController set, including DVRP's. Without them, DRT legs would be
+			// teleported instead of served by vehicles. Runs without DRT are unchanged.
+			if (config.getModules().containsKey(MultiModeDrtConfigGroup.GROUP_NAME)) {
+				DvrpQSimComponents.activateAllModes(MultiModeDrtConfigGroup.get(config)).configure(components);
+			}
 		});
 		controller.addOverridingQSimModule(new SampledTransitDwellQSimModule());
 		// save updated config before running the simulation
