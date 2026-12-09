@@ -1,6 +1,7 @@
 package org.eqasim.switzerland.ch_cmdp.shuttle;
 
 import java.util.List;
+import java.util.Locale;
 
 import org.eqasim.core.components.calibration.VariablesWriter;
 import org.eqasim.core.simulation.mode_choice.utilities.predictors.PtPredictor;
@@ -33,6 +34,8 @@ import com.google.inject.Inject;
  *
  * <p>Note: with the calibrated parameters a minute of waiting weighs far less than a minute in the vehicle
  * (-0.02 against -0.231), so the split between waiting and riding matters.
+ *
+ * <p>A utility that is not a valid number is reported and replaced, see {@link ShuttleDiagnostics}.
  */
 public class ShuttleUtilityEstimator extends SwissPtDetailedUtilityEstimator {
 	public static final String NAME = "ShuttleUtilityEstimator";
@@ -41,16 +44,18 @@ public class ShuttleUtilityEstimator extends SwissPtDetailedUtilityEstimator {
 	private final SwissPersonPredictor personPredictor;
 	private final ShuttlePredictor shuttlePredictor;
 	private final ShuttleConfigGroup config;
+	private final ShuttleDiagnostics diagnostics;
 
 	@Inject
 	public ShuttleUtilityEstimator(SwissCmdpModeParameters parameters, PtPredictor ptPredictor,
 			SwissPersonPredictor personPredictor, VariablesWriter variablesWriter, SwissCostParameters costParameters,
-			ShuttlePredictor shuttlePredictor, ShuttleConfigGroup config) {
+			ShuttlePredictor shuttlePredictor, ShuttleConfigGroup config, ShuttleDiagnostics diagnostics) {
 		super(parameters, ptPredictor, personPredictor, variablesWriter, costParameters);
 		this.parameters = parameters;
 		this.personPredictor = personPredictor;
 		this.shuttlePredictor = shuttlePredictor;
 		this.config = config;
+		this.diagnostics = diagnostics;
 	}
 
 	@Override
@@ -58,19 +63,49 @@ public class ShuttleUtilityEstimator extends SwissPtDetailedUtilityEstimator {
 		SwissPersonVariables personVariables = personPredictor.predictVariables(person, trip, elements);
 		PtVariables variables = shuttlePredictor.predictVariables(person, trip, elements);
 
+		if (ShuttleCostModel.isFeederSegment(elements, config)) {
+			double utility = estimateTimeUtility(variables) + estimateFeederCostUtility(variables, personVariables);
+			return diagnostics.check(ShuttleDiagnostics.FEEDER_SEGMENT, utility, () -> describe(variables,
+					personVariables, estimateFeederCostUtility(variables, personVariables), elements));
+		}
+
+		double utility = estimateShuttleTripUtility(person, trip, variables, personVariables);
+		return diagnostics.check(ShuttleDiagnostics.SHUTTLE, utility, () -> describe(variables, personVariables,
+				estimateMonetaryCostUtility(variables, personVariables), elements));
+	}
+
+	/** Shuttle constant and times. */
+	private double estimateTimeUtility(PtVariables variables) {
 		double utility = config.alpha_u;
 		utility += estimateAccessEgressTimeUtility(variables);
 		utility += estimateInVehicleTimeUtility(variables);
 		utility += estimateWaitingTimeUtility(variables);
+		return utility;
+	}
 
-		if (ShuttleCostModel.isFeederSegment(elements, config)) {
-			utility += parameters.betaCost_u_MU
-					* Utils.interaction(variables.euclideanDistance_km, personVariables.income, parameters)
-					* variables.cost_MU;
-			return utility;
-		}
+	/** Shuttle part of a feeder trip: only the surcharge, valued as in the public transport utility. */
+	private double estimateFeederCostUtility(PtVariables variables, SwissPersonVariables personVariables) {
+		return parameters.betaCost_u_MU
+				* Utils.interaction(variables.euclideanDistance_km, personVariables.income, parameters)
+				* variables.cost_MU;
+	}
 
-		// Shuttle-only trip: the remaining terms of the public transport utility, in the same order as there
+	/** The terms and inputs of the utility, for the log; no person IDs, locations or clock times. */
+	private String describe(PtVariables variables, SwissPersonVariables personVariables, double costUtility,
+			List<? extends PlanElement> elements) {
+		return String.format(Locale.ROOT,
+				"Terms: walking %.3f, in vehicle %.3f, waiting %.3f, cost %.3f; variables: %s; income %s; legs: %s",
+				estimateAccessEgressTimeUtility(variables), estimateInVehicleTimeUtility(variables),
+				estimateWaitingTimeUtility(variables), costUtility, ShuttleDiagnostics.describe(variables),
+				ShuttleDiagnostics.describeValue(personVariables.income), ShuttleDiagnostics.describeLegs(elements));
+	}
+
+	/** Shuttle-only trip: the full public transport utility with the shuttle's times and fare. */
+	private double estimateShuttleTripUtility(Person person, DiscreteModeChoiceTrip trip, PtVariables variables,
+			SwissPersonVariables personVariables) {
+		double utility = estimateTimeUtility(variables);
+
+		// the remaining terms of the public transport utility, in the same order as there
 		utility += estimateConstantUtility();
 		utility += estimateLineSwitchUtility(variables);
 		utility += estimateMonetaryCostUtility(variables, personVariables);

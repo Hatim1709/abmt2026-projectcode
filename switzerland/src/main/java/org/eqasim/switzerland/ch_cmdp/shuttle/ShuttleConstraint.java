@@ -31,6 +31,9 @@ import com.google.inject.Inject;
  *
  * <p>Trips whose route contains no shuttle leg at all (the router found walking better) are removed by eqasim's
  * DrtWalkConstraint (shuttle-only) and FeederConstraint (feeder), which the config also lists.
+ *
+ * <p>After estimation, shuttle and feeder options whose utility was not a valid number are removed (marked by
+ * {@link ShuttleDiagnostics#INVALID_UTILITY}).
  */
 public class ShuttleConstraint extends AbstractTripConstraint {
 	public static final String NAME = "ShuttleConstraint";
@@ -61,6 +64,11 @@ public class ShuttleConstraint extends AbstractTripConstraint {
 	@Override
 	public boolean validateAfterEstimation(DiscreteModeChoiceTrip trip, TripCandidate candidate,
 			List<TripCandidate> previousCandidates) {
+		boolean shuttleOption = candidate.getMode().equals(config.mode) || candidate.getMode().equals(config.feederMode);
+		if (shuttleOption && ShuttleDiagnostics.isInvalid(candidate.getUtility())) {
+			return false;
+		}
+
 		if (config.useHubRule && candidate.getMode().equals(config.mode)
 				&& candidate instanceof RoutedTripCandidate routed) {
 			for (PlanElement element : routed.getRoutedPlanElements()) {

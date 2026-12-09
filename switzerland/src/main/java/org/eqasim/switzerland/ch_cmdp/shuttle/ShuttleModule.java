@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Set;
 
 import org.eqasim.core.simulation.mode_choice.AbstractEqasimExtension;
+import org.eqasim.core.simulation.modes.feeder_drt.config.MultiModeFeederDrtConfigGroup;
+import org.eqasim.core.simulation.modes.feeder_drt.mode_choice.utilities.estimator.DefaultFeederDrtUtilityEstimator;
 import org.matsim.contrib.drt.run.DrtConfigGroup;
 import org.matsim.contrib.drt.run.MultiModeDrtConfigGroup;
 import org.matsim.core.config.Config;
@@ -31,6 +33,17 @@ public class ShuttleModule extends AbstractEqasimExtension {
 		bindTripConstraintFactory(ShuttleConstraint.NAME).to(ShuttleConstraint.Factory.class);
 		bind(ShuttlePredictor.class);
 		bind(ShuttleCostModel.class); // also injected directly, into ShuttlePredictor
+
+		// Guard against invalid utilities, see ShuttleDiagnostics: one instance, counts reported per iteration
+		bind(ShuttleDiagnostics.class).in(Singleton.class);
+		addControllerListenerBinding().to(ShuttleDiagnostics.class);
+
+		// Feeder trips: eqasim's estimator with the same guard. This binding replaces the one of eqasim's
+		// EqasimFeederDrtModeChoiceModule because eqasim installs every module as an overriding module and this
+		// one is registered later (SwitzerlandConfigurator).
+		if (getConfig().getModules().containsKey(MultiModeFeederDrtConfigGroup.GROUP_NAME)) {
+			bind(DefaultFeederDrtUtilityEstimator.class).toProvider(ShuttleFeederUtilityEstimator.Factory.class);
+		}
 
 		// ShuttleConfigGroup needs no binding: MATSim provides every config group of the config
 	}
