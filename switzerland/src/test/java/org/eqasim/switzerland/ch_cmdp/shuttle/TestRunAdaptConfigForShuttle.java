@@ -66,6 +66,7 @@ public class TestRunAdaptConfigForShuttle {
 		assertEquals("stops.xml", drt.getTransitStopFile());
 		assertEquals("fleet.xml", drt.getVehiclesFile());
 		assertEquals(60.0, drt.getStopDuration(), 0.0);
+		assertEquals(8, drt.getNumberOfThreads()); // not the cores of the machine that writes the config
 
 		DrtOptimizationConstraintsSetImpl constraints = (DrtOptimizationConstraintsSetImpl) drt
 				.addOrGetDrtOptimizationConstraintsParams().addOrGetDefaultDrtOptimizationConstraintsSet();

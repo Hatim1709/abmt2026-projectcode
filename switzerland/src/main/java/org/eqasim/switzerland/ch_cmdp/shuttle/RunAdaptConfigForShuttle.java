@@ -78,6 +78,7 @@ public class RunAdaptConfigForShuttle {
 		public double beta_min = 10.0;
 		public double maxWalk_m = 550.0;
 		public double stopDuration_s = 60.0;
+		public int drtThreads = 8; // see addShuttle
 		public double delayShare = 0.5;
 		public double alpha_u = 0.0; // shuttle constant, see ShuttleConfigGroup
 		public boolean valueStationWait = true; // see ShuttleConfigGroup
@@ -89,7 +90,7 @@ public class RunAdaptConfigForShuttle {
 		CommandLine cmd = new CommandLine.Builder(args) //
 				.requireOptions("input-config-path", "output-config-path") //
 				.allowOptions("shuttle", "fleet-path", "stops-path", "feeder-station-ids-path", "use-hub-rule",
-						"surcharge-chf", "max-wait-min", "alpha", "beta-min", "max-walk-m", "stop-duration-s",
+						"surcharge-chf", "max-wait-min", "alpha", "beta-min", "max-walk-m", "stop-duration-s", "drt-threads",
 						"delay-share", "shuttle-constant", "value-station-wait", "value-transfer", "sample-size") //
 				.build();
 
@@ -121,6 +122,7 @@ public class RunAdaptConfigForShuttle {
 			options.beta_min = Double.parseDouble(cmd.getOption("beta-min").orElse("10"));
 			options.maxWalk_m = Double.parseDouble(cmd.getOption("max-walk-m").orElse("550"));
 			options.stopDuration_s = Double.parseDouble(cmd.getOption("stop-duration-s").orElse("60"));
+			options.drtThreads = Integer.parseInt(cmd.getOption("drt-threads").orElse("8"));
 			options.delayShare = Double.parseDouble(cmd.getOption("delay-share").orElse("0.5"));
 			options.alpha_u = Double.parseDouble(cmd.getOption("shuttle-constant").orElse("0.0"));
 			options.valueStationWait = Boolean.parseBoolean(cmd.getOption("value-station-wait").orElse("true"));
@@ -202,6 +204,11 @@ public class RunAdaptConfigForShuttle {
 
 		drtConfig.setTransitStopFile(options.stopsPath);
 		drtConfig.setStopDuration(options.stopDuration_s);
+
+		// MATSim's default is the number of cores of the machine that writes the config (128 on Piora's login
+		// node), and a run stops at the start if it is higher than the cores of the job. Fixed instead: 8, the
+		// value the main runs f2-f8 had (their configs were written inside a Slurm job with 8 cores).
+		drtConfig.setNumberOfThreads(options.drtThreads);
 
 		// AdaptConfigForDrt created the default constraint set; alpha and beta exist only in this implementation
 		DrtOptimizationConstraintsSetImpl constraints = (DrtOptimizationConstraintsSetImpl) drtConfig
