@@ -33,7 +33,8 @@ import com.google.inject.Inject;
  * </ul>
  *
  * <p>Note: with the calibrated parameters a minute of waiting weighs far less than a minute in the vehicle
- * (-0.02 against -0.231), so the split between waiting and riding matters.
+ * (-0.02 against -0.231 per 10 minutes, the time scale of the Swiss utility), so the split between waiting and
+ * riding matters.
  *
  * <p>A utility that is not a valid number is reported and replaced, see {@link ShuttleDiagnostics}.
  */

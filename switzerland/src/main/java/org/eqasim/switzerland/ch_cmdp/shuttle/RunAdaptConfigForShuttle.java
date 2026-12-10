@@ -50,7 +50,10 @@ import org.matsim.core.utils.misc.Time;
  * travel time alpha * direct + beta, rejection if violated), stop duration and walking distance;</li>
  * <li>the feeder mode "shuttle_feeder" (shuttle to or from the three railway stations, then train), if a file
  * with the stations' stop IDs is given;</li>
- * <li>the shuttle's mode choice components ({@link ShuttleModule}) and the "shuttle" config group.</li>
+ * <li>the shuttle's mode choice components ({@link ShuttleModule}) and the "shuttle" config group, with the
+ * shuttle constant (--shuttle-constant, default 0) and, in shuttle + train trips, the valuation of the wait at the
+ * station (--value-station-wait, default true) and of the change between shuttle and train as a transfer
+ * (--value-transfer, default true).</li>
  * </ul>
  *
  * <p>Paths of new input files are written relative to the output config, which must be in the same folder as the
@@ -76,6 +79,9 @@ public class RunAdaptConfigForShuttle {
 		public double maxWalk_m = 550.0;
 		public double stopDuration_s = 60.0;
 		public double delayShare = 0.5;
+		public double alpha_u = 0.0; // shuttle constant, see ShuttleConfigGroup
+		public boolean valueStationWait = true; // see ShuttleConfigGroup
+		public boolean valueTransfer = true; // see ShuttleConfigGroup
 		public Double sampleSize = null; // null: keep the config's
 	}
 
@@ -84,7 +90,7 @@ public class RunAdaptConfigForShuttle {
 				.requireOptions("input-config-path", "output-config-path") //
 				.allowOptions("shuttle", "fleet-path", "stops-path", "feeder-station-ids-path", "use-hub-rule",
 						"surcharge-chf", "max-wait-min", "alpha", "beta-min", "max-walk-m", "stop-duration-s",
-						"delay-share", "sample-size") //
+						"delay-share", "shuttle-constant", "value-station-wait", "value-transfer", "sample-size") //
 				.build();
 
 		Path inputConfigPath = Path.of(cmd.getOptionStrict("input-config-path")).toAbsolutePath().normalize();
@@ -116,6 +122,9 @@ public class RunAdaptConfigForShuttle {
 			options.maxWalk_m = Double.parseDouble(cmd.getOption("max-walk-m").orElse("550"));
 			options.stopDuration_s = Double.parseDouble(cmd.getOption("stop-duration-s").orElse("60"));
 			options.delayShare = Double.parseDouble(cmd.getOption("delay-share").orElse("0.5"));
+			options.alpha_u = Double.parseDouble(cmd.getOption("shuttle-constant").orElse("0.0"));
+			options.valueStationWait = Boolean.parseBoolean(cmd.getOption("value-station-wait").orElse("true"));
+			options.valueTransfer = Boolean.parseBoolean(cmd.getOption("value-transfer").orElse("true"));
 		}
 
 		if (cmd.hasOption("sample-size")) {
@@ -239,6 +248,9 @@ public class RunAdaptConfigForShuttle {
 		shuttleConfig.useHubRule = options.useHubRule;
 		shuttleConfig.surcharge_CHF = options.surcharge_CHF;
 		shuttleConfig.delayShare = options.delayShare;
+		shuttleConfig.alpha_u = options.alpha_u;
+		shuttleConfig.valueStationWait = options.valueStationWait;
+		shuttleConfig.valueTransfer = options.valueTransfer;
 
 		if (options.feederStationIds.isEmpty()) {
 			shuttleConfig.feederMode = ""; // no feeder mode in this run

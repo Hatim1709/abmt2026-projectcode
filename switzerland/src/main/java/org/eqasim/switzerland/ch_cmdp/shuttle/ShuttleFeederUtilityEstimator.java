@@ -15,13 +15,16 @@ import org.eqasim.core.simulation.modes.feeder_drt.config.MultiModeFeederDrtConf
 import org.eqasim.core.simulation.modes.feeder_drt.mode_choice.utilities.estimator.DefaultFeederDrtUtilityEstimator;
 import org.eqasim.core.simulation.modes.feeder_drt.router.FeederDrtRoutingModule;
 import org.eqasim.core.simulation.modes.feeder_drt.router.FeederDrtRoutingModule.FeederDrtTripSegmentType;
+import org.eqasim.switzerland.ch_cmdp.mode_choice.parameters.SwissCmdpModeParameters;
 import org.matsim.api.core.v01.population.Activity;
 import org.matsim.api.core.v01.population.Leg;
 import org.matsim.api.core.v01.population.Person;
 import org.matsim.api.core.v01.population.PlanElement;
+import org.matsim.contrib.drt.routing.DrtRoute;
 import org.matsim.contribs.discrete_mode_choice.model.DiscreteModeChoiceTrip;
 import org.matsim.core.population.PopulationUtils;
 import org.matsim.core.router.TripStructureUtils;
+import org.matsim.pt.routes.TransitPassengerRoute;
 
 import com.google.inject.Inject;
 import com.google.inject.Provider;
@@ -38,6 +41,16 @@ import com.google.inject.Provider;
  * negative time, and the whole option became invalid (found with the synthetic smoke test, 9 December 2026).
  * Here such legs count as lasting 0 s, for the utility only; the plan is not changed. Ordinary public
  * transport trips start at whole seconds and are not affected.</li>
+ * <li><b>Wait at the station</b> ({@link ShuttleConfigGroup#valueStationWait}, on by default). eqasim's public
+ * transport predictor leaves out the wait before the first vehicle, because a traveller can time a departure from
+ * home to the timetable. After a shuttle ride that is not possible: the traveller waits at the station from the
+ * shuttle's arrival until the train leaves. That wait is added here, valued with the public transport waiting
+ * parameters, for every train part that follows a shuttle part (shuttle to the train; a shuttle from the train
+ * home has its own waiting time in {@link ShuttlePredictor}). See {@link #stationWait_s}.</li>
+ * <li><b>Change between shuttle and train</b> ({@link ShuttleConfigGroup#valueTransfer}, on by default). A bus +
+ * train trip pays the public transport line-switch term for its change; eqasim values the train part of a
+ * feeder trip on its own, where the change from or to the shuttle does not appear. Each such change is added
+ * to the train part's line switches here, see {@link #estimateTransferUtility}.</li>
  * <li><b>Guard.</b> If the sum is still not a valid number, each part is logged and the option made
  * unavailable, see {@link ShuttleDiagnostics}. A shuttle part with an invalid utility is already reported by
  * {@link ShuttleUtilityEstimator}; the sum then contains {@link ShuttleDiagnostics#INVALID_UTILITY}.</li>
@@ -54,16 +67,20 @@ public class ShuttleFeederUtilityEstimator extends DefaultFeederDrtUtilityEstima
 	private final ShuttleDiagnostics diagnostics;
 	private final PtPredictor ptPredictor;
 	private final ShuttlePredictor shuttlePredictor;
+	private final ShuttleConfigGroup config;
+	private final SwissCmdpModeParameters parameters;
 
 	public ShuttleFeederUtilityEstimator(Map<String, UtilityEstimator> ptEstimators,
 			Map<String, UtilityEstimator> drtEstimators, ShuttleDiagnostics diagnostics, PtPredictor ptPredictor,
-			ShuttlePredictor shuttlePredictor) {
+			ShuttlePredictor shuttlePredictor, ShuttleConfigGroup config, SwissCmdpModeParameters parameters) {
 		super(ptEstimators, drtEstimators);
 		this.ptEstimators = ptEstimators;
 		this.drtEstimators = drtEstimators;
 		this.diagnostics = diagnostics;
 		this.ptPredictor = ptPredictor;
 		this.shuttlePredictor = shuttlePredictor;
+		this.config = config;
+		this.parameters = parameters;
 	}
 
 	@Override
@@ -71,11 +88,134 @@ public class ShuttleFeederUtilityEstimator extends DefaultFeederDrtUtilityEstima
 		List<? extends PlanElement> rounded = withoutRoundingErrors(elements);
 		double utility = super.estimateUtility(person, trip, rounded);
 
+		if (config.valueStationWait) {
+			utility += estimateStationWaitUtility(person, trip, rounded);
+		}
+
+		if (config.valueTransfer) {
+			utility += estimateTransferUtility(person, trip, rounded);
+		}
+
 		if (Double.isFinite(utility)) {
 			return ShuttleDiagnostics.isInvalid(utility) ? ShuttleDiagnostics.INVALID_UTILITY : utility;
 		}
 
 		return diagnostics.check(ShuttleDiagnostics.FEEDER, utility, () -> describeParts(person, trip, rounded));
+	}
+
+	/**
+	 * Utility of the waits at the station: for each train part that follows a shuttle part, the wait of
+	 * {@link #stationWait_s}, added to the train part's other waits and valued as in the Swiss public transport
+	 * utility (SwissPtDetailedUtilityEstimator, whose correction of the variables is switched off). 0 if the trip
+	 * has no change from the shuttle to the train.
+	 */
+	double estimateStationWaitUtility(Person person, DiscreteModeChoiceTrip trip,
+			List<? extends PlanElement> elements) {
+		List<List<PlanElement>> parts = split(elements);
+		double utility = 0.0;
+
+		for (int i = 1; i < parts.size(); i++) {
+			if (isTrainPart(parts.get(i)) && hasShuttleRide(parts.get(i - 1))) {
+				double stationWait_min = stationWait_s(parts.get(i - 1), parts.get(i), config.delayShare) / 60.0;
+				double otherWaits_min = ptPredictor.predict(person, trip, parts.get(i)).waitingTime_min;
+				utility += waitingUtility(otherWaits_min + stationWait_min) - waitingUtility(otherWaits_min);
+			}
+		}
+
+		return utility;
+	}
+
+	private double waitingUtility(double waitingTime_min) {
+		return parameters.pt.betaWaitingTime_u_min
+				* Math.pow(waitingTime_min / parameters.timeScale_min, parameters.pt.waitingTimeExponent);
+	}
+
+	/**
+	 * Utility of the changes between the shuttle and the train: for each train part, the changes to and from
+	 * neighbouring shuttle rides are added to the line switches inside the train part and valued as in the Swiss
+	 * public transport utility (betaLineSwitch_u x switches ^ lineSwitchExponent). A bus + train trip pays this
+	 * for its change; eqasim's feeder estimator values the train part alone, where the change does not appear.
+	 * 0 if the trip has no shuttle ride next to a train part.
+	 */
+	double estimateTransferUtility(Person person, DiscreteModeChoiceTrip trip, List<? extends PlanElement> elements) {
+		List<List<PlanElement>> parts = split(elements);
+		double utility = 0.0;
+
+		for (int i = 0; i < parts.size(); i++) {
+			if (isTrainPart(parts.get(i))) {
+				int changes = 0;
+
+				if (i > 0 && hasShuttleRide(parts.get(i - 1))) {
+					changes++;
+				}
+
+				if (i + 1 < parts.size() && hasShuttleRide(parts.get(i + 1))) {
+					changes++;
+				}
+
+				if (changes > 0) {
+					int switches = ptPredictor.predict(person, trip, parts.get(i)).numberOfLineSwitches;
+					utility += lineSwitchUtility(switches + changes) - lineSwitchUtility(switches);
+				}
+			}
+		}
+
+		return utility;
+	}
+
+	private double lineSwitchUtility(double lineSwitches) {
+		return parameters.pt.betaLineSwitch_u * Math.pow(lineSwitches, parameters.pt.lineSwitchExponent);
+	}
+
+	/** Whether the part contains a ride with the shuttle (a part of walking legs only does not). */
+	private boolean hasShuttleRide(List<PlanElement> part) {
+		return !isTrainPart(part)
+				&& TripStructureUtils.getLegs(part).stream().anyMatch(leg -> leg.getMode().equals(config.mode));
+	}
+
+	/**
+	 * Expected wait at the station in seconds, from the shuttle's arrival to the boarding of the first train.
+	 *
+	 * <p>The train part is routed from the shuttle's latest arrival: in the plan the shuttle leg lasts the maximum
+	 * travel time of the service promise. The routed wait before the first train (boarding time minus the train
+	 * leg's departure) is therefore the wait if the shuttle arrives as late as allowed. On average it arrives
+	 * earlier, by the part of the leg's duration that {@link ShuttlePredictor} does not expect to be used (the
+	 * leg's duration minus the expected wait and ride), and the traveller waits that much longer at the station.
+	 * Walks to the platform are not included; the public transport utility values them as walking.
+	 */
+	static double stationWait_s(List<PlanElement> shuttlePart, List<PlanElement> trainPart, double delayShare) {
+		double unusedSlack_s = 0.0;
+
+		for (Leg leg : TripStructureUtils.getLegs(shuttlePart)) {
+			if (leg.getRoute() instanceof DrtRoute route) {
+				double legDuration_s = leg.getTravelTime().isDefined() ? leg.getTravelTime().seconds()
+						: route.getMaxTravelTime();
+				double[] waitAndRide = ShuttlePredictor.expectedWaitAndRide(route.getDirectRideTime(),
+						route.getMaxTravelTime(), route.getConstraints().getMaxWaitTime(), delayShare);
+				unusedSlack_s += Math.max(0.0, legDuration_s - waitAndRide[0] - waitAndRide[1]);
+			}
+		}
+
+		double routedWait_s = 0.0;
+
+		for (Leg leg : TripStructureUtils.getLegs(trainPart)) {
+			if (leg.getRoute() instanceof TransitPassengerRoute route) {
+				if (route.getBoardingTime().isDefined() && leg.getDepartureTime().isDefined()) {
+					routedWait_s = Math.max(0.0, route.getBoardingTime().seconds() - leg.getDepartureTime().seconds());
+				}
+
+				break;
+			}
+		}
+
+		return routedWait_s + unusedSlack_s;
+	}
+
+	/** Whether the part is the train part of a feeder trip (eqasim's segment type MAIN on its first leg). */
+	private static boolean isTrainPart(List<PlanElement> part) {
+		List<Leg> legs = TripStructureUtils.getLegs(part);
+		return !legs.isEmpty() && FeederDrtTripSegmentType.MAIN
+				.equals(legs.get(0).getAttributes().getAttribute(FeederDrtRoutingModule.CURRENT_SEGMENT_TYPE_ATTR));
 	}
 
 	/**
@@ -116,8 +256,7 @@ public class ShuttleFeederUtilityEstimator extends DefaultFeederDrtUtilityEstima
 
 		for (List<PlanElement> part : split(elements)) {
 			Leg leg = TripStructureUtils.getLegs(part).get(0);
-			boolean train = FeederDrtTripSegmentType.MAIN
-					.equals(leg.getAttributes().getAttribute(FeederDrtRoutingModule.CURRENT_SEGMENT_TYPE_ATTR));
+			boolean train = isTrainPart(part);
 
 			UtilityEstimator estimator = (train ? ptEstimators : drtEstimators).get(leg.getRoutingMode());
 			double partUtility = estimator.estimateUtility(person, trip, part);
@@ -129,6 +268,16 @@ public class ShuttleFeederUtilityEstimator extends DefaultFeederDrtUtilityEstima
 			text.add(String.format(Locale.ROOT, "%s part: utility %.3f; variables: %s; legs: %s",
 					train ? "train" : "shuttle", partUtility, ShuttleDiagnostics.describe(variables),
 					ShuttleDiagnostics.describeLegs(part)));
+		}
+
+		if (config.valueStationWait) {
+			text.add(String.format(Locale.ROOT, "station wait utility %.4f",
+					estimateStationWaitUtility(person, trip, elements)));
+		}
+
+		if (config.valueTransfer) {
+			text.add(String.format(Locale.ROOT, "transfer utility %.4f",
+					estimateTransferUtility(person, trip, elements)));
 		}
 
 		return text.toString();
@@ -169,17 +318,22 @@ public class ShuttleFeederUtilityEstimator extends DefaultFeederDrtUtilityEstima
 		private final ShuttleDiagnostics diagnostics;
 		private final Provider<PtPredictor> ptPredictorProvider;
 		private final Provider<ShuttlePredictor> shuttlePredictorProvider;
+		private final ShuttleConfigGroup shuttleConfig;
+		private final SwissCmdpModeParameters parameters;
 
 		@Inject
 		public Factory(EqasimConfigGroup eqasimConfig, MultiModeFeederDrtConfigGroup feederConfig,
 				Map<String, Provider<UtilityEstimator>> estimatorProviders, ShuttleDiagnostics diagnostics,
-				Provider<PtPredictor> ptPredictorProvider, Provider<ShuttlePredictor> shuttlePredictorProvider) {
+				Provider<PtPredictor> ptPredictorProvider, Provider<ShuttlePredictor> shuttlePredictorProvider,
+				ShuttleConfigGroup shuttleConfig, SwissCmdpModeParameters parameters) {
 			this.eqasimConfig = eqasimConfig;
 			this.feederConfig = feederConfig;
 			this.estimatorProviders = estimatorProviders;
 			this.diagnostics = diagnostics;
 			this.ptPredictorProvider = ptPredictorProvider;
 			this.shuttlePredictorProvider = shuttlePredictorProvider;
+			this.shuttleConfig = shuttleConfig;
+			this.parameters = parameters;
 		}
 
 		@Override
@@ -192,7 +346,7 @@ public class ShuttleFeederUtilityEstimator extends DefaultFeederDrtUtilityEstima
 							.get(eqasimConfig.getEstimators().get(cfg.accessEgressModeName)).get()));
 
 			return new ShuttleFeederUtilityEstimator(ptEstimators, drtEstimators, diagnostics,
-					ptPredictorProvider.get(), shuttlePredictorProvider.get());
+					ptPredictorProvider.get(), shuttlePredictorProvider.get(), shuttleConfig, parameters);
 		}
 	}
 }

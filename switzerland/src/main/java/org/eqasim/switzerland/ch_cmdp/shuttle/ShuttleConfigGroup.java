@@ -48,8 +48,21 @@ public class ShuttleConfigGroup extends ReflectiveConfigGroup {
 	public double delayShare = 0.5;
 
 	@Parameter
-	@Comment("Constant added to the shuttle's utility; 0 = the shuttle is valued exactly like public transport")
+	@Comment("Constant added to the shuttle's utility, once per shuttle ride (also in shuttle + train trips); "
+			+ "0 = the shuttle is valued exactly like public transport")
 	public double alpha_u = 0.0;
+
+	@Parameter
+	@Comment("Shuttle + train trips: value the wait at the station, from the shuttle's expected arrival to the "
+			+ "train's departure, like a public transport transfer wait (eqasim leaves out the wait before the first "
+			+ "public transport vehicle)")
+	public boolean valueStationWait = true;
+
+	@Parameter
+	@Comment("Shuttle + train trips: value each change between the shuttle and the train like a change between two "
+			+ "public transport lines (line switch). eqasim values the shuttle and the train parts separately, so the "
+			+ "change is otherwise free, while bus + train pays for it")
+	public boolean valueTransfer = true;
 
 	public static ShuttleConfigGroup get(Config config) {
 		return (ShuttleConfigGroup) config.getModules().get(GROUP_NAME);

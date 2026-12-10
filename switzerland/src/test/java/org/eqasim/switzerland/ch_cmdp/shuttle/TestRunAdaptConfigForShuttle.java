@@ -95,10 +95,37 @@ public class TestRunAdaptConfigForShuttle {
 		assertNotNull(shuttle);
 		assertEquals("shuttle_feeder", shuttle.feederMode);
 		assertEquals(0.0, shuttle.surcharge_CHF, 0.0);
+		assertEquals(0.0, shuttle.alpha_u, 0.0);
+		assertTrue(shuttle.valueStationWait);
+		assertTrue(shuttle.valueTransfer);
 
 		assertEquals(1.0, config.qsim().getFlowCapFactor(), 0.0);
 		assertEquals(1.0, config.qsim().getStorageCapFactor(), 0.0);
 		assertEquals("", NetworkCalibrationConfigGroup.getOrCreate(config).getCalibrate());
+	}
+
+	/** The calibration runs set the shuttle constant and may switch off the station wait and the transfer. */
+	@Test
+	public void testConstantStationWaitAndTransfer() throws Exception {
+		Config config = createConfig();
+		RunAdaptConfigForShuttle.Options options = shuttleOptions();
+		options.alpha_u = -1.5;
+		options.valueStationWait = false;
+		options.valueTransfer = false;
+		RunAdaptConfigForShuttle.adapt(config, options);
+
+		ShuttleConfigGroup shuttle = ShuttleConfigGroup.get(config);
+		assertEquals(-1.5, shuttle.alpha_u, 0.0);
+		assertFalse(shuttle.valueStationWait);
+		assertFalse(shuttle.valueTransfer);
+
+		// the values survive writing and reading the config, as on Piora
+		File file = new File(folder.getRoot(), "written.xml");
+		ConfigUtils.writeConfig(config, file.toString());
+		Config read = ConfigUtils.loadConfig(file.toString(), new ShuttleConfigGroup());
+		assertEquals(-1.5, ShuttleConfigGroup.get(read).alpha_u, 0.0);
+		assertFalse(ShuttleConfigGroup.get(read).valueStationWait);
+		assertFalse(ShuttleConfigGroup.get(read).valueTransfer);
 	}
 
 	@Test
