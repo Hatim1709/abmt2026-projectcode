@@ -1,15 +1,20 @@
 package org.eqasim.switzerland.ch_cmdp.shuttle;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
 import org.matsim.core.config.Config;
+import org.matsim.core.config.ConfigGroup;
 import org.matsim.core.config.ReflectiveConfigGroup;
 
 /**
- * Settings of the Entre-deux-Lacs shuttle that the standard DRT and feeder config groups do not cover.
+ * The shuttle services of a run: one parameter set {@link ShuttleServiceConfigGroup} ("service") per service.
  *
- * <p>The shuttle itself is a MATSim DRT service (config group "multiModeDrt", mode {@link #mode}): stops,
- * service promise and fleet are set there. Trips that combine the shuttle with the train use eqasim's feeder
- * mode (config group "multiModeFeederDrt", mode {@link #feederMode}). {@link RunAdaptConfigForShuttle} writes all
- * three groups into a config; the group's presence switches the {@link ShuttleModule} on.
+ * <p>Each service is a MATSim DRT mode (config group "multiModeDrt": stops, service promise and fleet) and,
+ * optionally, an eqasim feeder mode (config group "multiModeFeederDrt"). {@link RunAdaptConfigForShuttle} writes all
+ * groups into a config; the presence of this group switches the {@link ShuttleModule} on.
  */
 public class ShuttleConfigGroup extends ReflectiveConfigGroup {
 	public static final String GROUP_NAME = "shuttle";
@@ -18,51 +23,59 @@ public class ShuttleConfigGroup extends ReflectiveConfigGroup {
 		super(GROUP_NAME);
 	}
 
-	@Parameter
-	@Comment("DRT mode of the shuttle, used for shuttle-only trips")
-	public String mode = "shuttle";
+	@Override
+	public ConfigGroup createParameterSet(String type) {
+		if (ShuttleServiceConfigGroup.SET_NAME.equals(type)) {
+			return new ShuttleServiceConfigGroup();
+		}
 
-	@Parameter
-	@Comment("Feeder mode: shuttle to or from a railway station combined with public transport; empty = no feeder mode")
-	public String feederMode = "shuttle_feeder";
+		throw new IllegalArgumentException("Unknown parameter set in the shuttle config group: " + type);
+	}
 
-	@Parameter
-	@Comment("Many to few: a shuttle-only trip must start or end at a hub (stop attribute 'hub' in the DRT stops file)")
-	public boolean useHubRule = true;
+	@Override
+	public void addParameterSet(ConfigGroup set) {
+		if (!(set instanceof ShuttleServiceConfigGroup service)) {
+			throw new IllegalArgumentException("The shuttle config group only takes 'service' parameter sets");
+		}
 
-	@Parameter
-	@Comment("Fare of a shuttle-only trip in CHF at full price (Onde Verte single ticket, 1-2 zones)")
-	public double fare_CHF = 4.40;
+		Set<String> modes = new HashSet<>();
+		for (ShuttleServiceConfigGroup existing : getServices()) {
+			modes.add(existing.mode);
+			if (existing.hasFeeder()) {
+				modes.add(existing.feederMode);
+			}
+		}
 
-	@Parameter
-	@Comment("Fare of a shuttle-only trip in CHF with a half-fare card or up to age 16 (Onde Verte, 1-2 zones)")
-	public double fareHalf_CHF = 2.30;
+		if (modes.contains(service.mode) || (service.hasFeeder() && modes.contains(service.feederMode))
+				|| service.mode.equals(service.feederMode)) {
+			throw new IllegalArgumentException("Shuttle services must have distinct modes: " + service.mode + ", "
+					+ service.feederMode);
+		}
 
-	@Parameter
-	@Comment("Extra charge in CHF on every shuttle ride, also on feeder trips and with travel passes (sensitivity test)")
-	public double surcharge_CHF = 0.0;
+		super.addParameterSet(set);
+	}
 
-	@Parameter
-	@Comment("Expected delay as a share of the slack the service promise allows: 0 = direct ride without waiting, "
-			+ "1 = arrival at the latest time allowed. The slack is spent on waiting first, up to the maximum wait.")
-	public double delayShare = 0.5;
+	public void addService(ShuttleServiceConfigGroup service) {
+		addParameterSet(service);
+	}
 
-	@Parameter
-	@Comment("Constant added to the shuttle's utility, once per shuttle ride (also in shuttle + train trips); "
-			+ "0 = the shuttle is valued exactly like public transport")
-	public double alpha_u = 0.0;
+	public List<ShuttleServiceConfigGroup> getServices() {
+		List<ShuttleServiceConfigGroup> services = new ArrayList<>();
+		for (ConfigGroup set : getParameterSets(ShuttleServiceConfigGroup.SET_NAME)) {
+			services.add((ShuttleServiceConfigGroup) set);
+		}
+		return services;
+	}
 
-	@Parameter
-	@Comment("Shuttle + train trips: value the wait at the station, from the shuttle's expected arrival to the "
-			+ "train's departure, like a public transport transfer wait (eqasim leaves out the wait before the first "
-			+ "public transport vehicle)")
-	public boolean valueStationWait = true;
-
-	@Parameter
-	@Comment("Shuttle + train trips: value each change between the shuttle and the train like a change between two "
-			+ "public transport lines (line switch). eqasim values the shuttle and the train parts separately, so the "
-			+ "change is otherwise free, while bus + train pays for it")
-	public boolean valueTransfer = true;
+	/** The service whose DRT mode or feeder mode this is, or null. */
+	public ShuttleServiceConfigGroup getServiceByMode(String mode) {
+		for (ShuttleServiceConfigGroup service : getServices()) {
+			if (service.mode.equals(mode) || (service.hasFeeder() && service.feederMode.equals(mode))) {
+				return service;
+			}
+		}
+		return null;
+	}
 
 	public static ShuttleConfigGroup get(Config config) {
 		return (ShuttleConfigGroup) config.getModules().get(GROUP_NAME);

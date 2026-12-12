@@ -65,11 +65,17 @@ public class TestShuttleFeederUtilityEstimator {
 	}
 
 	private double estimate(List<PlanElement> elements, UtilityEstimator trainEstimator, double shuttleUtility) {
-		return estimate(elements, trainEstimator, shuttleUtility, new ShuttleConfigGroup());
+		return estimate(elements, trainEstimator, shuttleUtility, new ShuttleServiceConfigGroup());
+	}
+
+	/** One service with eqasim's default mode names; zone fares are tested in TestShuttleFares. */
+	static ShuttleServices services(ShuttleServiceConfigGroup config) {
+		return new ShuttleServices(List.of(new ShuttleServices.Service(config, null)));
 	}
 
 	private double estimate(List<PlanElement> elements, UtilityEstimator trainEstimator, double shuttleUtility,
-			ShuttleConfigGroup config) {
+			ShuttleServiceConfigGroup config) {
+		ShuttleServices services = services(config);
 		Activity origin = PopulationUtils.createActivityFromCoord("home", new Coord(0, 0));
 		Activity destination = PopulationUtils.createActivityFromCoord("work", new Coord(3000, 4000));
 		DiscreteModeChoiceTrip trip = new DiscreteModeChoiceTrip(origin, destination, "pt", elements, 0, 0, 0,
@@ -80,7 +86,8 @@ public class TestShuttleFeederUtilityEstimator {
 				Map.of(FEEDER, trainEstimator), //
 				Map.of(FEEDER, (p, t, e) -> shuttleUtility), //
 				diagnostics, new PtPredictor((p, t, e) -> 0.0),
-				new ShuttlePredictor(config, new ShuttleCostModel(config, null, null)), config, parameters());
+				new ShuttlePredictor(services, new ShuttleCostModel(services, null, null, null, null)), services,
+				parameters(), null, null, null, null);
 
 		return estimator.estimateUtility(person, trip, elements);
 	}
@@ -99,8 +106,8 @@ public class TestShuttleFeederUtilityEstimator {
 		return parameters;
 	}
 
-	private static ShuttleConfigGroup config(boolean valueStationWait, boolean valueTransfer) {
-		ShuttleConfigGroup config = new ShuttleConfigGroup();
+	private static ShuttleServiceConfigGroup config(boolean valueStationWait, boolean valueTransfer) {
+		ShuttleServiceConfigGroup config = new ShuttleServiceConfigGroup();
 		config.valueStationWait = valueStationWait;
 		config.valueTransfer = valueTransfer;
 		return config;

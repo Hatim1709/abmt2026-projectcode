@@ -17,20 +17,21 @@ import org.matsim.contribs.discrete_mode_choice.model.trip_based.candidates.Trip
 import com.google.inject.Inject;
 
 /**
- * Which trips may use the shuttle.
+ * Which trips may use a shuttle, for each service with its own stops and settings.
  *
  * <p>Before routing (cheap, avoids routing trips that cannot work):
  * <ul>
- * <li>shuttle-only: origin and destination both within walking distance of a shuttle stop;</li>
- * <li>feeder: origin or destination within walking distance of a shuttle stop (the other end is reached by
- * public transport).</li>
+ * <li>shuttle-only: origin and destination both within walking distance of a stop of that service;</li>
+ * <li>feeder: origin or destination within walking distance of a stop of that service (the other end is reached
+ * by public transport).</li>
  * </ul>
  *
- * <p>After routing, the hub rule ("many to few", if switched on): a shuttle-only trip must board or alight at
- * a hub. Feeder trips always do, because their shuttle part ends or starts at a railway station.
+ * <p>After routing, the hub rule ("many to few", if switched on for the service): a shuttle-only trip must board
+ * or alight at a hub. Feeder trips always do, because their shuttle part ends or starts at a railway station.
  *
  * <p>Trips whose route contains no shuttle leg at all (the router found walking better) are removed by eqasim's
- * DrtWalkConstraint (shuttle-only) and FeederConstraint (feeder), which the config also lists.
+ * DrtWalkConstraint (shuttle-only) and FeederConstraint (feeder), which the config also lists. Service hours are
+ * checked by eqasim's LegTimeConstraint, for shuttle-only and feeder trips alike.
  *
  * <p>After estimation, shuttle and feeder options whose utility was not a valid number are removed (marked by
  * {@link ShuttleDiagnostics#INVALID_UTILITY}).
@@ -38,24 +39,24 @@ import com.google.inject.Inject;
 public class ShuttleConstraint extends AbstractTripConstraint {
 	public static final String NAME = "ShuttleConstraint";
 
-	private final ShuttleStops stops;
-	private final ShuttleConfigGroup config;
+	private final ShuttleServices services;
 
-	public ShuttleConstraint(ShuttleStops stops, ShuttleConfigGroup config) {
-		this.stops = stops;
-		this.config = config;
+	public ShuttleConstraint(ShuttleServices services) {
+		this.services = services;
 	}
 
 	@Override
 	public boolean validateBeforeEstimation(DiscreteModeChoiceTrip trip, String mode, List<String> previousModes) {
-		if (mode.equals(config.mode)) {
-			return stops.isWithinWalkingDistance(trip.getOriginActivity().getCoord())
-					&& stops.isWithinWalkingDistance(trip.getDestinationActivity().getCoord());
+		ShuttleServices.Service service = services.byDrtMode(mode);
+		if (service != null) {
+			return service.stops().isWithinWalkingDistance(trip.getOriginActivity().getCoord())
+					&& service.stops().isWithinWalkingDistance(trip.getDestinationActivity().getCoord());
 		}
 
-		if (mode.equals(config.feederMode)) {
-			return stops.isWithinWalkingDistance(trip.getOriginActivity().getCoord())
-					|| stops.isWithinWalkingDistance(trip.getDestinationActivity().getCoord());
+		service = services.byFeederMode(mode);
+		if (service != null) {
+			return service.stops().isWithinWalkingDistance(trip.getOriginActivity().getCoord())
+					|| service.stops().isWithinWalkingDistance(trip.getDestinationActivity().getCoord());
 		}
 
 		return true;
@@ -64,17 +65,22 @@ public class ShuttleConstraint extends AbstractTripConstraint {
 	@Override
 	public boolean validateAfterEstimation(DiscreteModeChoiceTrip trip, TripCandidate candidate,
 			List<TripCandidate> previousCandidates) {
-		boolean shuttleOption = candidate.getMode().equals(config.mode) || candidate.getMode().equals(config.feederMode);
-		if (shuttleOption && ShuttleDiagnostics.isInvalid(candidate.getUtility())) {
+		ShuttleServices.Service service = services.byAnyMode(candidate.getMode());
+		if (service == null) {
+			return true;
+		}
+
+		if (ShuttleDiagnostics.isInvalid(candidate.getUtility())) {
 			return false;
 		}
 
-		if (config.useHubRule && candidate.getMode().equals(config.mode)
+		if (service.config().useHubRule && candidate.getMode().equals(service.config().mode)
 				&& candidate instanceof RoutedTripCandidate routed) {
 			for (PlanElement element : routed.getRoutedPlanElements()) {
-				if (element instanceof Leg leg && leg.getMode().equals(config.mode)) {
+				if (element instanceof Leg leg && leg.getMode().equals(service.config().mode)) {
 					Route route = leg.getRoute();
-					return stops.isHubLink(route.getStartLinkId()) || stops.isHubLink(route.getEndLinkId());
+					return service.stops().isHubLink(route.getStartLinkId())
+							|| service.stops().isHubLink(route.getEndLinkId());
 				}
 			}
 		}
@@ -83,19 +89,17 @@ public class ShuttleConstraint extends AbstractTripConstraint {
 	}
 
 	public static class Factory implements TripConstraintFactory {
-		private final ShuttleStops stops;
-		private final ShuttleConfigGroup config;
+		private final ShuttleServices services;
 
 		@Inject
-		public Factory(ShuttleStops stops, ShuttleConfigGroup config) {
-			this.stops = stops;
-			this.config = config;
+		public Factory(ShuttleServices services) {
+			this.services = services;
 		}
 
 		@Override
 		public TripConstraint createConstraint(Person person, List<DiscreteModeChoiceTrip> planTrips,
 				Collection<String> availableModes) {
-			return new ShuttleConstraint(stops, config);
+			return new ShuttleConstraint(services);
 		}
 	}
 }

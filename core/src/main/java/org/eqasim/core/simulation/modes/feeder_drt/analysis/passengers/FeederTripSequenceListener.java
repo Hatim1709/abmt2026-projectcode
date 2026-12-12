@@ -6,10 +6,13 @@ import org.eqasim.core.simulation.modes.drt.analysis.utils.VehicleRegistry;
 import org.eqasim.core.simulation.modes.feeder_drt.config.FeederDrtConfigGroup;
 import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.IdMap;
+import org.matsim.api.core.v01.IdSet;
 import org.matsim.api.core.v01.events.*;
 import org.matsim.api.core.v01.events.handler.*;
 import org.matsim.api.core.v01.network.Network;
 import org.matsim.api.core.v01.population.Person;
+import org.matsim.contrib.dvrp.passenger.PassengerRequestRejectedEvent;
+import org.matsim.contrib.dvrp.passenger.PassengerRequestRejectedEventHandler;
 import org.matsim.vehicles.Vehicle;
 
 import java.util.ArrayList;
@@ -17,7 +20,8 @@ import java.util.List;
 import java.util.Map;
 
 public class FeederTripSequenceListener implements PersonDepartureEventHandler, PersonArrivalEventHandler,
-        PersonEntersVehicleEventHandler, ActivityEndEventHandler, GenericEventHandler, ActivityStartEventHandler {
+        PersonEntersVehicleEventHandler, ActivityEndEventHandler, GenericEventHandler, ActivityStartEventHandler,
+        PassengerRequestRejectedEventHandler {
 
     private final PublicTransitEventMapper publicTransitEventMapper = new PublicTransitEventMapper();
     private final VehicleRegistry vehicleRegistry;
@@ -27,6 +31,9 @@ public class FeederTripSequenceListener implements PersonDepartureEventHandler, 
     private final IdMap<Person, List<String>> interactionActivitiesSequences = new IdMap<>(Person.class);
     private final IdMap<Person, Id<Vehicle>> lastPersonVehicles = new IdMap<>(Person.class);
     private final List<FeederTripSequenceItem> itemsList = new ArrayList<>();
+    // Feeder trips whose shuttle request was rejected and that go on as a substitute trip (ABMT 2026 shuttle):
+    // dropped from the output and their remaining legs ignored until the next main activity
+    private final IdSet<Person> unservedTrips = new IdSet<>(Person.class);
     private final Map<String, FeederDrtConfigGroup> modeConfigs;
 
 
@@ -55,6 +62,9 @@ public class FeederTripSequenceListener implements PersonDepartureEventHandler, 
     public void handleEvent(PersonDepartureEvent event) {
         String routingMode = event.getRoutingMode();
         if(!this.modeConfigs.containsKey(routingMode)) {
+            return;
+        }
+        if(unservedTrips.contains(event.getPersonId())) {
             return;
         }
         FeederDrtConfigGroup currentModeConfig = this.modeConfigs.get(routingMode);
@@ -131,6 +141,11 @@ public class FeederTripSequenceListener implements PersonDepartureEventHandler, 
 
     @Override
     public void handleEvent(GenericEvent event) {
+        if(event.getEventType().equals(PassengerRequestRejectedEvent.EVENT_TYPE)) {
+            // events read from a file
+            handleEvent(PassengerRequestRejectedEvent.convert(event));
+            return;
+        }
         if(!event.getEventType().equals(PublicTransitEvent.TYPE)) {
             return;
         }
@@ -155,6 +170,7 @@ public class FeederTripSequenceListener implements PersonDepartureEventHandler, 
             return;
         }
         Id<Person> personId = event.getPersonId();
+        unservedTrips.remove(personId);
         FeederTripSequenceItem item = currentItems.remove(personId);
         if(item == null) {
             return;
@@ -173,8 +189,22 @@ public class FeederTripSequenceListener implements PersonDepartureEventHandler, 
 
     }
 
+    /**
+     * A rejected shuttle request on a feeder trip: the trip is not served as a feeder trip. Without this, the
+     * shuttle leg that ends without a vehicle (substitute trip, ABMT 2026) stops the analysis with an exception.
+     */
+    @Override
+    public void handleEvent(PassengerRequestRejectedEvent event) {
+        for (Id<Person> personId : event.getPersonIds()) {
+            if (currentItems.remove(personId) != null) {
+                unservedTrips.add(personId);
+            }
+        }
+    }
+
     @Override
     public void reset(int iteration) {
+        this.unservedTrips.clear();
         this.currentItems.clear();
         this.itemsList.clear();
         this.interactionActivitiesSequences.clear();

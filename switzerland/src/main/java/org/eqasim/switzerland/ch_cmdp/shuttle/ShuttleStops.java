@@ -28,6 +28,7 @@ import org.matsim.pt.transitSchedule.api.TransitStopFacility;
  */
 public class ShuttleStops {
 	private final List<Coord> coords = new ArrayList<>();
+	private final List<TransitStopFacility> facilities = new ArrayList<>();
 	private final Set<Id<Link>> hubLinks = new HashSet<>();
 	private final double walkingDistance_m;
 
@@ -36,6 +37,7 @@ public class ShuttleStops {
 
 		for (TransitStopFacility stop : stops) {
 			coords.add(stop.getCoord());
+			facilities.add(stop);
 
 			if (Boolean.TRUE.equals(stop.getAttributes().getAttribute("hub"))) {
 				hubLinks.add(stop.getLinkId());
@@ -76,6 +78,15 @@ public class ShuttleStops {
 
 	public int numberOfStops() {
 		return coords.size();
+	}
+
+	/** The stops as read from the stops file (ID, coordinate, link). */
+	public List<TransitStopFacility> facilities() {
+		return List.copyOf(facilities);
+	}
+
+	public double walkingDistance_m() {
+		return walkingDistance_m;
 	}
 
 	public int numberOfHubLinks() {

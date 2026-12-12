@@ -16,24 +16,25 @@ import com.google.inject.Inject;
 
 /**
  * Times and cost of a shuttle trip (or of the shuttle part of a feeder trip) as the mode choice sees them, in
- * the variables of the public transport model: in-vehicle time, waiting time, walking time, no transfers.
+ * the variables of the public transport model: in-vehicle time, waiting time, walking time, no transfers. Works for
+ * every service; each uses its own {@link ShuttleServiceConfigGroup#delayShare}.
  *
  * <p>When the mode choice evaluates a shuttle trip, the trip has not happened yet: the router only knows the
  * direct ride time and the service promise. The promise lets a trip arrive at most maxTravelTime after the
  * request (alpha x direct ride + beta, waiting included) and wait at most maxWaitTime. We expect a share
- * {@link ShuttleConfigGroup#delayShare} of the slack (maxTravelTime minus direct ride) to be used: first as
- * waiting, up to the maximum wait, the rest as detour in the vehicle. eqasim's default DRT predictor instead
- * takes the worst case of both, which counts the waiting twice.
+ * delayShare of the slack (maxTravelTime minus direct ride) to be used: first as waiting, up to the maximum wait,
+ * the rest as detour in the vehicle. eqasim's default DRT predictor instead takes the worst case of both, which
+ * counts the waiting twice.
  *
- * <p>delayShare should be checked against the waits and detours observed in a test run and adjusted.
+ * <p>delayShare should be checked against the waits and detours observed in a run and adjusted.
  */
 public class ShuttlePredictor {
-	private final ShuttleConfigGroup config;
+	private final ShuttleServices services;
 	private final ShuttleCostModel costModel;
 
 	@Inject
-	public ShuttlePredictor(ShuttleConfigGroup config, ShuttleCostModel costModel) {
-		this.config = config;
+	public ShuttlePredictor(ShuttleServices services, ShuttleCostModel costModel) {
+		this.services = services;
 		this.costModel = costModel;
 	}
 
@@ -44,10 +45,12 @@ public class ShuttlePredictor {
 		double accessEgressTime_min = 0.0;
 
 		for (Leg leg : TripStructureUtils.getLegs(elements)) {
-			if (leg.getMode().equals(config.mode)) {
+			ShuttleServices.Service service = services.byDrtMode(leg.getMode());
+
+			if (service != null) {
 				DrtRoute route = (DrtRoute) leg.getRoute();
 				double[] waitAndRide = expectedWaitAndRide(route.getDirectRideTime(), route.getMaxTravelTime(),
-						route.getConstraints().getMaxWaitTime(), config.delayShare);
+						route.getConstraints().getMaxWaitTime(), service.config().delayShare);
 				waitingTime_min += waitAndRide[0] / 60.0;
 				inVehicleTime_min += waitAndRide[1] / 60.0;
 			} else if (leg.getMode().equals(TransportMode.walk) || leg.getMode().equals(TransportMode.non_network_walk)) {

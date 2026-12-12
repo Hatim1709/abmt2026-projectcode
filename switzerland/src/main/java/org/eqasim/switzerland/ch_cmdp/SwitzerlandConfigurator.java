@@ -6,6 +6,8 @@ import org.eqasim.switzerland.ch_cmdp.config.SwissPTZonesConfigGroup;
 import org.eqasim.switzerland.ch_cmdp.mode_choice.SwissModeChoiceModule;
 import org.eqasim.switzerland.ch_cmdp.shuttle.ShuttleConfigGroup;
 import org.eqasim.switzerland.ch_cmdp.shuttle.ShuttleModule;
+import org.eqasim.switzerland.ch_cmdp.shuttle.WaitRuleConfigGroup;
+import org.eqasim.switzerland.ch_cmdp.shuttle.WaitRuleModule;
 import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.Scenario;
 import org.matsim.api.core.v01.TransportMode;
@@ -29,9 +31,13 @@ public class SwitzerlandConfigurator extends EqasimConfigurator {
 		registerConfigGroup(new SwissPTZonesConfigGroup(), true);
 		registerModule(new SwissModeChoiceModule(cmd));
 
-		// Entre-deux-Lacs shuttle (ABMT 2026, group 1): active only if the config has the "shuttle" group
+		// Shuttles of ABMT 2026, group 1 (Entre-deux-Lacs, Le Locle): active only if the config has the "shuttle" group
 		registerConfigGroup(new ShuttleConfigGroup(), true);
 		registerModule(new ShuttleModule(), ShuttleConfigGroup.GROUP_NAME);
+
+		// Waiting rule (same group): active only if the config has the "waitRule" group, also without shuttles
+		registerConfigGroup(new WaitRuleConfigGroup(), true);
+		registerModule(new WaitRuleModule(), WaitRuleConfigGroup.GROUP_NAME);
 	}
 
 	@Override

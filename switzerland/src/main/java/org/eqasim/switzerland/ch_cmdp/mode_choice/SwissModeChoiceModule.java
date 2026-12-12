@@ -261,8 +261,12 @@ public class SwissModeChoiceModule extends AbstractEqasimExtension {
 		return new CmdpOptimizerHandler(calibrationConfig, outputDirectoryHierarchy, eqasimConfigGroup, parameters, optimizer);
 	}
 
+	// One instance per run (ABMT 2026 group 1, 12 December 2026): without the scope every route predictor loaded
+	// its own copy of the zones and of the SBB distance table (13.5 MB of CSV each). With two shuttle services
+	// there are many predictors per replanning thread, and the local test ran out of memory. Both objects are
+	// only read after loading (ZonalRegistry.merge is called here only), so sharing them changes no result.
 	@Provides
-	//@Singleton
+	@Singleton
 	public ZonalRegistry provideZonalRegistry(Config mainConfig) throws IOException, CsvValidationException {
 		SwissPTZonesConfigGroup ptZonesConfig = SwissPTZonesConfigGroup.getOrCreate(getConfig());
 
@@ -296,6 +300,7 @@ public class SwissModeChoiceModule extends AbstractEqasimExtension {
 	}
 
 	@Provides
+	@Singleton // see provideZonalRegistry
 	public NetworkOfDistances provideNetworkOfDistances(Config mainConfig) throws IOException, CsvValidationException{
 		SwissPTZonesConfigGroup ptZonesConfig = SwissPTZonesConfigGroup.getOrCreate(getConfig());
 

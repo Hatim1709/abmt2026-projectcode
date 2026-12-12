@@ -21,8 +21,8 @@ import com.google.inject.Inject;
 /**
  * Utility of the shuttle in the mode choice: the shuttle is valued like public transport, as in the Kelheim
  * study (Schlenther and Nagel 2025): its times and its fare enter the Swiss public transport utility with the
- * public transport parameters (calibrated_dmc_parameters.yml), plus a shuttle constant
- * {@link ShuttleConfigGroup#alpha_u} (0 by default). The parameters are to be confirmed with the course team.
+ * public transport parameters (calibrated_dmc_parameters.yml), plus the constant of the trip's service
+ * ({@link ShuttleServiceConfigGroup#alpha_u}, 0 by default). The parameters are to be confirmed with the course team.
  *
  * <ul>
  * <li>Shuttle-only trip: the full public transport utility (constant, person and trip terms, times, fare) with
@@ -44,18 +44,18 @@ public class ShuttleUtilityEstimator extends SwissPtDetailedUtilityEstimator {
 	private final SwissCmdpModeParameters parameters;
 	private final SwissPersonPredictor personPredictor;
 	private final ShuttlePredictor shuttlePredictor;
-	private final ShuttleConfigGroup config;
+	private final ShuttleServices services;
 	private final ShuttleDiagnostics diagnostics;
 
 	@Inject
 	public ShuttleUtilityEstimator(SwissCmdpModeParameters parameters, PtPredictor ptPredictor,
 			SwissPersonPredictor personPredictor, VariablesWriter variablesWriter, SwissCostParameters costParameters,
-			ShuttlePredictor shuttlePredictor, ShuttleConfigGroup config, ShuttleDiagnostics diagnostics) {
+			ShuttlePredictor shuttlePredictor, ShuttleServices services, ShuttleDiagnostics diagnostics) {
 		super(parameters, ptPredictor, personPredictor, variablesWriter, costParameters);
 		this.parameters = parameters;
 		this.personPredictor = personPredictor;
 		this.shuttlePredictor = shuttlePredictor;
-		this.config = config;
+		this.services = services;
 		this.diagnostics = diagnostics;
 	}
 
@@ -64,20 +64,22 @@ public class ShuttleUtilityEstimator extends SwissPtDetailedUtilityEstimator {
 		SwissPersonVariables personVariables = personPredictor.predictVariables(person, trip, elements);
 		PtVariables variables = shuttlePredictor.predictVariables(person, trip, elements);
 
-		if (ShuttleCostModel.isFeederSegment(elements, config)) {
-			double utility = estimateTimeUtility(variables) + estimateFeederCostUtility(variables, personVariables);
+		double alpha_u = services.ofElements(elements).config().alpha_u;
+
+		if (ShuttleCostModel.isFeederSegment(elements, services)) {
+			double utility = estimateTimeUtility(alpha_u, variables) + estimateFeederCostUtility(variables, personVariables);
 			return diagnostics.check(ShuttleDiagnostics.FEEDER_SEGMENT, utility, () -> describe(variables,
 					personVariables, estimateFeederCostUtility(variables, personVariables), elements));
 		}
 
-		double utility = estimateShuttleTripUtility(person, trip, variables, personVariables);
+		double utility = estimateShuttleTripUtility(alpha_u, person, trip, variables, personVariables);
 		return diagnostics.check(ShuttleDiagnostics.SHUTTLE, utility, () -> describe(variables, personVariables,
 				estimateMonetaryCostUtility(variables, personVariables), elements));
 	}
 
 	/** Shuttle constant and times. */
-	private double estimateTimeUtility(PtVariables variables) {
-		double utility = config.alpha_u;
+	private double estimateTimeUtility(double alpha_u, PtVariables variables) {
+		double utility = alpha_u;
 		utility += estimateAccessEgressTimeUtility(variables);
 		utility += estimateInVehicleTimeUtility(variables);
 		utility += estimateWaitingTimeUtility(variables);
@@ -102,9 +104,9 @@ public class ShuttleUtilityEstimator extends SwissPtDetailedUtilityEstimator {
 	}
 
 	/** Shuttle-only trip: the full public transport utility with the shuttle's times and fare. */
-	private double estimateShuttleTripUtility(Person person, DiscreteModeChoiceTrip trip, PtVariables variables,
-			SwissPersonVariables personVariables) {
-		double utility = estimateTimeUtility(variables);
+	private double estimateShuttleTripUtility(double alpha_u, Person person, DiscreteModeChoiceTrip trip,
+			PtVariables variables, SwissPersonVariables personVariables) {
+		double utility = estimateTimeUtility(alpha_u, variables);
 
 		// the remaining terms of the public transport utility, in the same order as there
 		utility += estimateConstantUtility();
