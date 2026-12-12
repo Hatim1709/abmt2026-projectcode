@@ -49,6 +49,13 @@ public class ShuttleModule extends AbstractEqasimExtension {
 			installOverridingQSimModule(new ShuttlePassengerEngine.QSimModule(service.mode));
 		}
 
+		// Pooled share per shuttle (12 December): DRT's sharing tracker counts the events of every DRT mode, so
+		// with two shuttles both drt_sharing_metrics files held the rides of both. Each mode gets a tracker that
+		// counts only its own events.
+		for (ShuttleServiceConfigGroup service : ShuttleConfigGroup.get(getConfig()).getServices()) {
+			install(new ShuttleSharingMetricsTracker.Module(service.mode));
+		}
+
 		// ShuttleConfigGroup needs no binding: MATSim provides every config group of the config
 	}
 
