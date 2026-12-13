@@ -27,7 +27,11 @@ import org.matsim.api.core.v01.population.Leg;
 import org.matsim.api.core.v01.population.Person;
 import org.matsim.api.core.v01.population.Plan;
 import org.matsim.api.core.v01.population.Route;
+import org.matsim.contrib.drt.optimizer.constraints.DrtRouteConstraints;
+import org.matsim.contrib.drt.routing.DrtRoute;
 import org.matsim.contrib.dvrp.fleet.DvrpVehicle;
+import org.matsim.contrib.dvrp.load.DvrpLoad;
+import org.matsim.contrib.dvrp.load.DvrpLoadType;
 import org.matsim.contrib.dvrp.optimizer.Request;
 import org.matsim.contrib.dvrp.optimizer.VrpOptimizer;
 import org.matsim.contrib.dvrp.passenger.AdvanceRequestProvider;
@@ -67,10 +71,14 @@ import jakarta.inject.Provider;
 /**
  * Passenger engine of the shuttle modes: MATSim's {@code DefaultPassengerEngine} (DVRP 2026.0-2025w33, together with
  * its package-private {@code InternalPassengerHandling}), copied because the original is final and has no hook for
- * rejections. One change: a rejected request no longer aborts the traveller for the rest of the day; the rest of the
- * trip becomes a substitute trip ({@link ShuttleSubstituteTrip}, decisions 1b and 1c of 12 December). Only if no
- * substitute route is found is the traveller aborted as before. Every outcome is counted in
- * {@link ShuttleSubstitutes}.
+ * rejections. Two changes:
+ * <ul>
+ * <li>A rejected request no longer aborts the traveller for the rest of the day; the rest of the trip becomes a
+ * substitute trip ({@link ShuttleSubstituteTrip}, decisions 1b and 1c of 12 December). Only if no substitute route is
+ * found is the traveller aborted as before. Every outcome is counted in {@link ShuttleSubstitutes}.</li>
+ * <li>The request's time window counts from the actual request, not from the planned departure
+ * ({@link #windowFromRequest}, 13 December).</li>
+ * </ul>
  *
  * <p>Prebooking and group departures are kept as in the original, although the shuttle uses neither.
  */
@@ -106,13 +114,14 @@ public final class ShuttlePassengerEngine implements PassengerEngine, PassengerR
 	private final Queue<PassengerRequestRejectedEvent> rejectedRequestsEvents = new ConcurrentLinkedQueue<>();
 
 	private final PassengerGroupIdentifier passengerGroupIdentifier;
+	private final DvrpLoadType loadType;
 	private final Map<Id<PassengerGroupIdentifier.PassengerGroup>, List<MobsimPassengerAgent>> groupDepartureStage = new LinkedHashMap<>();
 
 	ShuttlePassengerEngine(String mode, Set<String> departureModes, EventsManager eventsManager,
 			MobsimTimer mobsimTimer, PassengerRequestCreator requestCreator, VrpOptimizer optimizer, Network network,
 			PassengerRequestValidator requestValidator, AdvanceRequestProvider advanceRequestProvider,
 			PassengerGroupIdentifier passengerGroupIdentifier, ShuttleSubstituteTrip substituteTrip,
-			ShuttleSubstitutes substitutes) {
+			ShuttleSubstitutes substitutes, DvrpLoadType loadType) {
 		this.mode = mode;
 		this.departureModes = departureModes;
 		this.mobsimTimer = mobsimTimer;
@@ -125,6 +134,7 @@ public final class ShuttlePassengerEngine implements PassengerEngine, PassengerR
 		this.passengerGroupIdentifier = passengerGroupIdentifier;
 		this.substituteTrip = substituteTrip;
 		this.substitutes = substitutes;
+		this.loadType = loadType;
 	}
 
 	@Override
@@ -198,6 +208,46 @@ public final class ShuttlePassengerEngine implements PassengerEngine, PassengerR
 		passenger.setStateToAbort(now);
 	}
 
+	/**
+	 * The service promise counts from the request (decision 5 of 11 December: pick-up within the maximum wait,
+	 * delivery within 1.5 × direct ride + 10 min "after booking"). DRT 2025w33 instead copies the absolute
+	 * {@code latestStartTime} and {@code latestArrivalTime} that were computed when the leg was routed, for its
+	 * planned departure ({@code DrtRequestCreator}). A traveller who reaches the shuttle later than planned, e.g.
+	 * after a full bus on the way to a shuttle + train trip, then finds a window that has already closed and is
+	 * rejected by any fleet; one who arrives early gets a longer window. First combined batches, 12 December: every
+	 * rejection that no fleet removed had its latest pick-up 20 min to 2.8 h before the request.
+	 *
+	 * <p>Returns a copy of the route with the whole window shifted to the actual request time; the plan's own route is
+	 * not changed. Routes without a finite planned departure are returned as they are.
+	 */
+	static Route windowFromRequest(Route route, double now, DvrpLoadType loadType) {
+		if (!(route instanceof DrtRoute drtRoute)) {
+			return route;
+		}
+		DrtRouteConstraints c = drtRoute.getConstraints();
+		if (c == null || !Double.isFinite(c.earliestStartTime())) {
+			return route;
+		}
+		double shift = now - c.earliestStartTime();
+		if (shift == 0.0) {
+			return route;
+		}
+		// A new route with the fields the request creator reads (distance, direct ride, load, window). Not clone():
+		// it is shallow, both routes would share one description and setConstraints would change the plan's route.
+		// Not the serialised description either: DRT 2025w33 writes a maxWaitTime field that it cannot read back.
+		DrtRoute copy = new DrtRoute(drtRoute.getStartLinkId(), drtRoute.getEndLinkId());
+		copy.setDistance(drtRoute.getDistance());
+		copy.setDirectRideTime(drtRoute.getDirectRideTime());
+		DvrpLoad load = drtRoute.getLoad(loadType);
+		if (load != null) {
+			copy.setLoad(load, loadType);
+		}
+		copy.setConstraints(new DrtRouteConstraints(c.earliestStartTime() + shift, c.latestStartTime() + shift,
+				c.latestArrivalTime() + shift, c.maxRideDuration(), c.maxPickupDelay(), c.lateDiversionThreshold(),
+				c.allowRejection()));
+		return copy;
+	}
+
 	private void handleGroupDepartures(double now) {
 		groupDepartureStage.values().forEach(g -> g.sort(Comparator.comparing(Identifiable::getId)));
 		for (List<MobsimPassengerAgent> group : groupDepartureStage.values()) {
@@ -227,7 +277,9 @@ public final class ShuttlePassengerEngine implements PassengerEngine, PassengerR
 		PassengerRequest request = advanceRequestProvider.retrieveRequest(representative, leg);
 
 		if (request == null) { // immediate request
-			request = requestCreator.createRequest(createRequestId(), groupIds, routes, getLink(fromLinkId),
+			// Changed from the original: the time window counts from the actual request, see windowFromRequest
+			List<Route> requestRoutes = routes.stream().map(route -> windowFromRequest(route, now, loadType)).toList();
+			request = requestCreator.createRequest(createRequestId(), groupIds, requestRoutes, getLink(fromLinkId),
 					getLink(toLinkId), now, now);
 
 			// must come before validateAndSubmitRequest (to come before rejection event)
@@ -416,7 +468,8 @@ public final class ShuttlePassengerEngine implements PassengerEngine, PassengerR
 						getModalInstance(VrpOptimizer.class), getModalInstance(Network.class),
 						getModalInstance(PassengerRequestValidator.class),
 						getModalInstance(AdvanceRequestProvider.class),
-						getModalInstance(PassengerGroupIdentifier.class), substituteTrip, substitutes);
+						getModalInstance(PassengerGroupIdentifier.class), substituteTrip, substitutes,
+						getModalInstance(DvrpLoadType.class));
 			}
 		};
 	}
